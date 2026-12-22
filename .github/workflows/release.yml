@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          module="$(go list -m)"
+          api_version="$(go run . describe | jq -er .api_version)"
+          mkdir dist
+          for arch in amd64 arm64; do
+            name="packer-plugin-vmm_${GITHUB_REF_NAME}_${api_version}_linux_${arch}"
+            GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X ${module}/version.Version=${GITHUB_REF_NAME#v} -X ${module}/version.VersionPrerelease=" \
+              -o "dist/${name}" .
+            (cd dist && zip -q "${name}.zip" "$name")
+          done
+          cd dist
+          go tool packer-sdc plugin-check "packer-plugin-vmm_${GITHUB_REF_NAME}_${api_version}_linux_amd64"
+          sha256sum -- *.zip > "packer-plugin-vmm_${GITHUB_REF_NAME}_SHA256SUMS"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" dist/*.zip dist/*_SHA256SUMS
